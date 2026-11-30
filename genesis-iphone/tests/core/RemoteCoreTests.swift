@@ -468,6 +468,18 @@ import Foundation
         expect(unreachable.hasPrefix("“Mac mini” didn’t answer") && unreachable.contains("same Wi-Fi"), "The message names the Mac and the likely fix")
         expect(ConnectionHelp.describe(URLError(.timedOut), mac: nil).hasPrefix("Your Mac didn’t answer"), "Without a name it says your Mac")
         expect(!ConnectionHelp.describe(URLError(.timedOut), mac: nil).contains("timed out"), "The system wording is not shown")
+        // The rating prompt: third accepted send, then once per version after five more.
+        let ratingDefaults = UserDefaults(suiteName: "rating-tests-\(UUID().uuidString)")!
+        var rating = RatingPrompt(defaults: ratingDefaults)
+        expect(!rating.recordAcceptedSend(version: "1.0") && !rating.recordAcceptedSend(version: "1.0"), "The first two sends do not ask")
+        expect(rating.recordAcceptedSend(version: "1.0"), "The third accepted send asks")
+        expect(!(1...10).contains { _ in rating.recordAcceptedSend(version: "1.0") }, "The same version never asks again")
+        var reloaded = RatingPrompt(defaults: ratingDefaults)
+        expect(reloaded.acceptedSends == 13, "Sends are counted across launches")
+        expect(reloaded.recordAcceptedSend(version: "1.1"), "A new version asks again once enough sends have passed")
+        expect(!reloaded.recordAcceptedSend(version: "1.2"), "A newer version still waits for five more sends")
+        for _ in 0..<3 { _ = reloaded.recordAcceptedSend(version: "1.2") }
+        expect(reloaded.recordAcceptedSend(version: "1.2"), "It asks after five sends since the last ask")
         print("Remote core: \(checks) checks passed")
     }
 }

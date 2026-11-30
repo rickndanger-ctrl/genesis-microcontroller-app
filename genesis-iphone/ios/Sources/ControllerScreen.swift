@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import StoreKit
 
 struct ControllerScreen: View {
     @ObservedObject var store: ControllerStore
@@ -168,6 +169,7 @@ struct ControllerScreen: View {
         } message: { Text(store.lastError ?? "") }
         // A pairing link or scan can land while Settings or the guide is open
         // over the deck: close them and say it worked, so the deck is what shows.
+        .modifier(RatingRequest(store: store, sheetOpen: showSettings || showGuide))
         .onChange(of: store.justPairedMac) { _, name in
             guard let name else { return }
             store.justPairedMac = nil
@@ -1671,5 +1673,24 @@ private struct PinchCatcher: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
+
+/// After a few prompts have gone through, asks once for an App Store rating. Apple
+/// decides whether its sheet appears; never over an alert, a hint or an open sheet.
+private struct RatingRequest: ViewModifier {
+    @ObservedObject var store: ControllerStore
+    let sheetOpen: Bool
+    @Environment(\.requestReview) private var requestReview
+    func body(content: Content) -> some View {
+        content.onChange(of: store.shouldRequestReview) { _, ask in
+            guard ask else { return }
+            store.shouldRequestReview = false
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                guard store.lastError == nil, store.hint == nil, !sheetOpen else { return }
+                requestReview()
+            }
+        }
     }
 }

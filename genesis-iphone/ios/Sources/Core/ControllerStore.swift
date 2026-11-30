@@ -173,6 +173,9 @@ final class ControllerStore: ObservableObject {
     /// The Mac a pairing link or scan just added, so the screen can close
     /// whatever was open over it and say so. The screen clears it.
     @Published var justPairedMac: String?
+    /// Set when it is a good moment to ask for an App Store rating; the screen asks and clears it.
+    @Published var shouldRequestReview = false
+    private var ratingPrompt = RatingPrompt()
 
     /// Why an action cannot run right now, as something to do about it.
     func hint(forAction id: String) -> ControllerHint {
@@ -1182,6 +1185,10 @@ final class ControllerStore: ObservableObject {
             }
         }
         settings.ledger.resolve(receipt, route: pending.route); persist()
+        if receipt.isAcceptedSend, !isDemo,
+           ratingPrompt.recordAcceptedSend(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") {
+            shouldRequestReview = true
+        }
         // Display observation only. The existing receipt/ledger above remains the
         // sole authority for delivery and clearing a draft; G2 never sends again.
         if currentRoute == pending.route { glasses.sendChanged(receipt, draft: draft) }
