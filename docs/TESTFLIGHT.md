@@ -2,19 +2,17 @@
 
 Agent Micro Controller is being prepared for iPhone and iPad distribution through TestFlight. This document separates the completed preparation from uploading and making a build available to testers. The source repository was made public on November 16, 2026, at the owner’s request, after a scan of every commit found no credentials or private addresses.
 
-## Current status
+## Current status (Nov 30, 2026)
 
-- **App Store Connect listing created:** Agent Micro Controller, Apple app ID `6835749940`, bundle ID `com.richardholguin.GenesisController`.
-- **Release archive built:** version **0.5.2 (32)** at `genesis-iphone/build/AgentMicroController-build32.xcarchive`. Its signature, version and embedded privacy manifest have been verified locally.
-- **Public privacy and support site live:** privacy <https://rickndanger-ctrl.github.io/agent-micro-controller-site/privacy/> and support <https://rickndanger-ctrl.github.io/agent-micro-controller-site/> both return HTTP 200 without sign-in and were checked in Chrome. The URLs are saved in App Store Connect. Only the support/policy site is public; app source remains private.
-- **Local validation:** Release archive succeeded, code signature verifies, embedded bundle/version/manifest match, and all 367 remote core checks pass. These are local checks, not Apple processing or physical-device acceptance.
-- **Listing preparation:** review demo notes saved, reviewer sign-in disabled, and App Store release set to manual. The initial store-version draft remains 1.0; the TestFlight candidate is 0.5.2 (32).
-- **Owner-approved upload completed:** 0.5.2 (32) was distribution-signed and uploaded on November 16, 2026 at 22:08 Pacific. Xcode returned `EXPORT SUCCEEDED` and `Upload succeeded`. The copied IPA is `genesis-iphone/build/appstore-build32/AgentMicroController-0.5.2-32.ipa`; its signature, version and embedded privacy manifest verify. Apple processing is verified `VALID`; App Store Connect reports `READY_FOR_BETA_TESTING` internally and `READY_FOR_BETA_SUBMISSION` externally.
-- **Apple build record:** `b293dc9c-448c-40e4-8995-262c518039bf`, version 0.5.2, build 32, uploaded November 16, 2026 at 22:08:48 Pacific, expires February 14, 2027.
-- **Build 37 (0.7.2) uploaded and processed:** uploaded November 17, 2026 at 13:03 Pacific after an App Store Connect outage (the first three tries got HTTP 500 from Apple), processed as VALID by 13:07, expires February 15, 2027. It is the build with the status lights, deck themes and focused hints, and the same binary that is installed on the owner's iPhone and iPad.
-- **Internal testing set up:** an internal group "Internal testers" with access to all builds, so each new build reaches it automatically. The account holder was added at the owner's request and invited by Apple. Build 37 is `IN_BETA_TESTING` for internal testers.
-- **Not yet done:** external testers, external Beta App Review, public TestFlight link, or App Store review/release.
-- **Separate later decisions:** adding external testers, submitting for Beta App Review and enabling a public TestFlight link. None is implied by approving an upload. App Store release is also separate.
+- **On the App Store:** Agent Micro Controller **0.7.11 (56)** is live (`READY_FOR_SALE`, approved Nov 27): <https://apps.apple.com/app/id6835749940>. Apple app ID `6835749940`, bundle ID `com.richardholguin.GenesisController`. No other version is in review or waiting. Free, no account, App Privacy "Data Not Collected", available in 174 territories (China mainland removed Nov 18).
+- **Mac companion:** **0.9.1** is the latest public GitHub release (`companion-v0.9.1`), notarized, as a zip and as the drag-to-Applications installer `Agent-Micro-Controller-Mac.dmg`. `releases/latest/download/Agent-Micro-Controller-Mac.dmg` always serves the newest installer. The installer's new window layout (arrow and instructions) ships with the next companion release; `release.sh` has not yet run end to end with the disk-image step.
+- **Support and privacy site:** live at <https://rickndanger-ctrl.github.io/agent-micro-controller-site/>, with a **Download for Mac** button and the privacy policy (names Gemini, effective Nov 23). The app's **Send link to my Mac** opens this page.
+- **Agents supported:** Claude, Codex, Muse and Gemini (Gemini: chat list, lights, threads and send; no Stop or New chat).
+- **Owner's devices:** iPhone and iPad run 0.7.11 (56), installed from Xcode; both are paired with Mini 1, Mini 2 and Neo, all running companion 0.9.1. Mini 2's keys start empty after the Nov 25 install test and are being reassigned by the owner.
+- **TestFlight:** the internal group "Internal testers" receives every build. External testing and a public TestFlight link were never enabled and are not needed now that the app is on the App Store.
+- **Releasing an update:** bump the version and build in `genesis-iphone/project.yml`, run the full tests, open the build on the real iPhone and iPad, then archive, upload and submit (see "Uploading a new build" below and the dated entries for the exact steps). The owner approves each submission.
+
+The sections below are kept as history, oldest first; the dated entries record each release.
 
 ## Review notes (paste into "Beta App Review Information")
 
