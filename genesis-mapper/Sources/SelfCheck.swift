@@ -51,6 +51,7 @@ enum SelfCheck {
         var hubLive = false           // Gemini is open and its local hub is listed
         var threadsReadable = false   // the newest offered chat's own file has the layout this controller reads
         var threadsProblem = ""       // why not, when it does not
+        var voiceControlFound = false // Gemini's Voice mode button is visible through Accessibility
     }
 
     // MARK: Mac
@@ -197,6 +198,16 @@ enum SelfCheck {
                                   detail: "This Mac is locked. Unlock it to read Gemini\u{2019}s chats.")]
         }
         // Reading needs neither Gemini open nor Accessibility: it only reads a file Gemini keeps.
+        let voiceDetail: String
+        if !gemini.running {
+            voiceDetail = "Open Gemini to use Voice mode, Stop and desktop actions."
+        } else if !mac.accessibility {
+            voiceDetail = "Allow Accessibility for Agent Micro Controller to use Gemini\u{2019}s Voice mode, Stop and desktop actions."
+        } else if !gemini.voiceControlFound {
+            voiceDetail = "Gemini\u{2019}s Voice mode button was not found. Open a chat window in Gemini."
+        } else {
+            voiceDetail = "Voice mode, Stop and desktop actions are ready."
+        }
         return [
             item("gemini", "Chat list", gemini.databaseReadable,
                  ok: "Gemini\u{2019}s chat list can be read.",
@@ -209,6 +220,9 @@ enum SelfCheck {
             item("gemini", "Send", gemini.sendCommandFound,
                  ok: gemini.hubLive ? "The send command was found and Gemini is open." : "The send command was found. Gemini is closed; it is opened when you send.",
                  problem: "The send command was not found in the installed Gemini app."),
+            SelfCheckItem(provider: "gemini", name: "Voice & controls",
+                          ok: gemini.running && mac.accessibility && gemini.voiceControlFound,
+                          detail: voiceDetail),
         ]
     }
 

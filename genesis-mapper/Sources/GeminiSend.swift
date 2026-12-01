@@ -15,6 +15,9 @@ enum GeminiSend {
     static let relativeTool = "Contents/Helpers/agy"
     static let hubWait: TimeInterval = 4
     static let sent = "Prompt sent; Gemini is responding."
+    static let newChatID = "gemini-new-chat"
+    static let newChatTitle = "New chat"
+    static let newChatReady = "New Gemini chat ready. Dictate or type your first prompt, then Send, or tap Voice."
     static let notOffered = "This Gemini chat is not in Gemini\u{2019}s chat list on this Mac. Refresh the chats; nothing was sent."
     static let selected = "Selected. Messages go to this Gemini chat."
     static let stopRefusal = "Gemini can\u{2019}t be stopped from the controller. Stop it in Gemini on the Mac."
@@ -43,6 +46,11 @@ enum GeminiSend {
     static func arguments(chatID: String, text: String) -> [String]? {
         guard UUID(uuidString: chatID)?.uuidString.lowercased() == chatID, promptProblem(text) == nil else { return nil }
         return ["agentapi", "send-message", chatID, text]
+    }
+
+    static func newConversationArguments(text: String) -> [String]? {
+        guard promptProblem(text) == nil else { return nil }
+        return ["agentapi", "new-conversation", text]
     }
 
     /// Nothing is inherited: no proxy, no library variables, no credentials, no extra PATH entries.
@@ -129,6 +137,20 @@ enum GeminiSend {
         return .unreadable
     }
 
+    enum NewConversationResult: Equatable { case created(String), refused, unreadable }
+    /// `{"response":{"newConversation":{"conversationId":"<uuid>"}}}` creates a conversation; a top-level "error" is a refusal.
+    static func parseNewConversationOutput(_ output: Data) -> NewConversationResult {
+        guard !output.isEmpty, let object = (try? JSONSerialization.jsonObject(with: output)) as? [String: Any] else { return .unreadable }
+        if object["error"] != nil { return .refused }
+        if let response = object["response"] as? [String: Any],
+           let created = response["newConversation"] as? [String: Any],
+           let rawID = created["conversationId"] as? String,
+           let uuid = UUID(uuidString: rawID) {
+            return .created(uuid.uuidString.lowercased())
+        }
+        return .unreadable
+    }
+
     enum Completion: Equatable { case notLaunched, exited(Int32), interrupted, timedOut }
     struct Execution { var completion: Completion; var output: Data }
     struct Receipt: Equatable { var status: String, message: String }
@@ -147,6 +169,20 @@ enum GeminiSend {
             // The tool exits 0 when it has handed a message over, so an error printed with exit 0 may have come after delivery.
             case .refused: return code == 0 ? unsure : Receipt(status: "failed", message: "Gemini did not accept the message. Nothing was sent.")
             case .unreadable: return unsure
+            }
+        }
+    }
+
+    static func newConversationReceipt(_ execution: Execution) -> (receipt: Receipt, chatID: String?) {
+        let unsure = Receipt(status: "uncertain", message: "Gemini\u{2019}s new chat result is unknown. The command was not retried; check Gemini before sending this prompt again.")
+        switch execution.completion {
+        case .notLaunched: return (Receipt(status: "failed", message: "Gemini\u{2019}s send command could not start. Nothing was sent."), nil)
+        case .interrupted, .timedOut: return (unsure, nil)
+        case .exited(let code):
+            switch parseNewConversationOutput(execution.output) {
+            case .created(let id): return code == 0 ? (Receipt(status: "confirmed", message: sent), id) : (unsure, nil)
+            case .refused: return code == 0 ? (unsure, nil) : (Receipt(status: "failed", message: "Gemini did not accept the new chat prompt. Nothing was sent."), nil)
+            case .unreadable: return (unsure, nil)
             }
         }
     }
@@ -190,6 +226,16 @@ enum GeminiSend {
         let task = Task.detached(priority: .userInitiated) { () -> Receipt in
             guard isSigned(tool) else { return Receipt(status: "failed", message: "The installed Gemini command could not be verified as signed by Google. Nothing was sent.") }
             return receipt(run(executable: tool, arguments: arguments, environment: environment(home: home, port: hub.port, token: hub.token), timeout: toolTimeout))
+        }
+        return await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+    }
+
+    /// Starts a new Gemini conversation with the first prompt once, off the main thread. Never retried.
+    static func createConversation(tool: URL, hub: Hub, text: String, home: String = NSHomeDirectory()) async -> (receipt: Receipt, chatID: String?) {
+        guard let arguments = newConversationArguments(text: text) else { return (Receipt(status: "failed", message: "The prompt could not be sent. Nothing was sent."), nil) }
+        let task = Task.detached(priority: .userInitiated) { () -> (Receipt, String?) in
+            guard isSigned(tool) else { return (Receipt(status: "failed", message: "The installed Gemini command could not be verified as signed by Google. Nothing was sent."), nil) }
+            return newConversationReceipt(run(executable: tool, arguments: arguments, environment: environment(home: home, port: hub.port, token: hub.token), timeout: toolTimeout))
         }
         return await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
     }

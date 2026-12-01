@@ -162,15 +162,28 @@ import Darwin
         expect(loud.output.count <= 1_048_576 && loud.completion == .timedOut, "output is capped")
         expect(GeminiSend.tool(in: folder) == nil, "a folder that is not the Gemini app has no tool")
 
+        // New conversation arguments and output parsing.
+        expect(GeminiSend.newConversationArguments(text: "hello world") == ["agentapi", "new-conversation", "hello world"], "new-conversation passes the prompt untouched")
+        expect(GeminiSend.newConversationArguments(text: " ") == nil && GeminiSend.newConversationArguments(text: "--flag") == nil, "invalid prompts build no new-conversation arguments")
+        let createdJSON = "{\"response\":{\"newConversation\":{\"conversationId\":\"\(chat.uppercased())\"}}}"
+        expect(GeminiSend.parseNewConversationOutput(data(createdJSON)) == .created(chat), "new-conversation response extracts lowercase UUID")
+        expect(GeminiSend.parseNewConversationOutput(data("{\"error\":\"denied\"}")) == .refused, "new-conversation error is refused")
+        expect(GeminiSend.parseNewConversationOutput(data("{\"response\":{\"newConversation\":{\"conversationId\":\"not-a-uuid\"}}}")) == .unreadable, "non-UUID conversationId is unreadable")
+        let createdOK = GeminiSend.newConversationReceipt(exec(.exited(0), createdJSON))
+        expect(createdOK.receipt.status == "confirmed" && createdOK.chatID == chat, "clean new-conversation returns confirmed + UUID")
+        expect(GeminiSend.newConversationReceipt(exec(.exited(1), "{\"error\":\"nope\"}")).receipt.status == "failed", "refused new-conversation is failed")
+        expect(GeminiSend.newConversationReceipt(exec(.timedOut, createdJSON)).receipt.status == "uncertain", "timed out new-conversation is uncertain")
+
         // The source never logs or stores what it is given.
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOfFile: root.appendingPathComponent("Sources/GeminiSend.swift").path, encoding: .utf8)
         expect(!source.contains("print(") && !source.contains("NSLog") && !source.contains("os_log") && !source.contains("/bin/sh") && !source.contains("/bin/zsh"), "no logging and no shell in the sender")
         let bridge = try String(contentsOfFile: root.appendingPathComponent("Sources/RemoteBridge.swift").path, encoding: .utf8)
+        let hubHelper = bridge.components(separatedBy: "private func geminiHub(")[1].components(separatedBy: "private func executeGemini(")[0]
         let run = bridge.components(separatedBy: "private func executeGemini(")[1].components(separatedBy: "private func launchApp(")[0]
-        expect(!run.contains("print(") && !run.contains("NSLog") && run.contains("GeminiSend.checkChat") && run.contains("GeminiSend.checkHub") && run.contains("configuration.activates=false"), "the bridge checks the chat and hub first and opens Gemini without activating it")
+        expect(!run.contains("print(") && !run.contains("NSLog") && run.contains("GeminiSend.checkChat") && run.contains("GeminiSend.checkHub") && hubHelper.contains("configuration.activates=false"), "the bridge checks the chat and hub first and opens Gemini without activating it for Send")
         expect(run.range(of: "checkChat")!.lowerBound < run.range(of: "GeminiSend.send(")!.lowerBound && run.range(of: "checkHub")!.lowerBound < run.range(of: "GeminiSend.send(")!.lowerBound, "the chat and hub are checked before anything is sent")
-        expect(bridge.contains("[GeminiChatList.capability,\"chatActivity\",\"openChat\",GeminiThread.capability]+(geminiTool() != nil ? [\"sendPrompt\"]:[])"), "sendPrompt is advertised only with the tool present")
+        expect(bridge.contains("if hasTool { capabilities.append(contentsOf:[\"sendPrompt\",\"newChat\"]) }"), "sendPrompt and newChat are advertised only with the tool present")
 
         print("Gemini send: \(count) checks passed")
     }

@@ -143,10 +143,10 @@ final class ControllerStore: ObservableObject {
     var availableShortcuts: [ControllerShortcut] { providerInfo?.controllerShortcuts ?? [] }
     var availableActions: [RemoteAction] { providerInfo?.availableActions ?? [] }
     func action(_ id: String) -> RemoteAction? { (providerInfo?.actionCatalog ?? RemoteAction.defaults).first { $0.id == id } }
-    /// Whether an action needs a chat selected. Muse's call belongs to the
-    /// assistant, not to a chat, so it works from anywhere.
+    /// Whether an action needs a chat selected. Muse's call and Gemini's Voice mode
+    /// can start with or without a chat chosen.
     private func needsChat(_ action: RemoteAction) -> Bool {
-        action.requiresChat && !(action.id == "nativeVoice" && selectedProvider == .muse)
+        action.requiresChat && !(action.id == "nativeVoice" && (selectedProvider == .muse || selectedProvider == .gemini))
     }
     func canRunAction(_ id: String) -> Bool {
         if isViewOnly { return false }
@@ -220,10 +220,10 @@ final class ControllerStore: ObservableObject {
         if id == "stop", selectedProvider == .muse {
             return .init(title: "Stop isn’t available for Muse", message: "Muse can’t be stopped from the controller. Stop it in Muse on the Mac.")
         }
-        if id == "stop", selectedProvider == .gemini {
+        if id == "stop", selectedProvider == .gemini, providerInfo?.supports("stop") != true {
             return .init(title: "Stop isn’t available for Gemini", message: ProviderID.geminiStopNotice)
         }
-        if selectedProvider == .gemini, ["newChat", "artifacts"].contains(id) {
+        if selectedProvider == .gemini, ["newChat", "artifacts"].contains(id), providerInfo?.supports(id) != true {
             return .init(title: "\(name) isn’t available for Gemini", message: "Gemini can’t do this from the controller yet. Use Gemini on the Mac.")
         }
         if id == "nativeVoice", providerInfo?.supports("nativeVoice") != true {
@@ -278,7 +278,7 @@ final class ControllerStore: ObservableObject {
             return "Two-way voice mode is not connected here yet. Use Hold to talk to dictate a draft, then Send."
         }
         if id == "stop", selectedProvider == .muse { return "Muse can’t be stopped from the controller. Stop it in Muse on the Mac." }
-        if id == "stop", selectedProvider == .gemini { return ProviderID.geminiStopNotice }
+        if id == "stop", selectedProvider == .gemini, providerInfo?.supports("stop") != true { return ProviderID.geminiStopNotice }
         guard let action = action(id), providerInfo?.supportsControllerAction(action) == true else { return "This action is not available for this connection." }
         if isBusy { return "Another action is finishing." }
         if needsChat(action) && selectedChat == nil { return "Choose a chat first." }
@@ -907,8 +907,7 @@ final class ControllerStore: ObservableObject {
         }
         if id == "artifacts" { requestedPanel = "artifacts"; await refreshArtifacts(); return true }
         if ["previousControllerChat", "nextControllerChat"].contains(id), let (index, chat) = historyDestination(id) {
-            // Gemini's chats are only selected here; the Mac is not asked to open them.
-            if selectedProvider != .gemini {
+            if !isViewOnly, providerInfo?.supports("openChat") == true {
                 let receipt = await execute(action:"openChat",chatID:chat.id)
                 guard receipt?.isConfirmed == true else { return false }
             }
@@ -955,9 +954,9 @@ final class ControllerStore: ObservableObject {
         if isDemo {
             acknowledgeCompletion(chat.id); changeChat(chat, preferredSlotIndex: preferredSlotIndex); return
         }
-        // Choosing a Gemini chat only selects it here, as the target of Send. The Mac's Gemini window never
-        // switches chats, so no openChat is sent, even when the Mac lists that capability.
-        if selectedProvider == .gemini { changeChat(chat, preferredSlotIndex: preferredSlotIndex); return }
+        if selectedProvider == .gemini, (isViewOnly || providerInfo?.supports("openChat") != true) {
+            acknowledgeCompletion(chat.id); changeChat(chat, preferredSlotIndex: preferredSlotIndex); return
+        }
         guard providerInfo?.supports("openChat") == true else { lastError = chatAvailabilityMessage; return }
         let receipt = await execute(action: "openChat", chatID: chat.id)
         guard let receipt, receipt.isConfirmed else { return }
@@ -1252,11 +1251,7 @@ final class ControllerStore: ObservableObject {
     private func execute(action: String, chatID: String?, text: String? = nil, artifactID: String? = nil, id: String = UUID().uuidString,
                          navigationSession: String? = nil, replaceDraft: Bool = false) async -> CommandReceipt? {
         guard !isBusy else { return nil }
-        // Gemini takes only sendPrompt, and only from a Mac that lists it. Never openChat, stop, newChat or voice.
         if isViewOnly { return CommandReceipt(id: id, status: "failed", message: ProviderID.viewOnlyNotice) }
-        if selectedProvider == .gemini, action != "sendPrompt" {
-            return CommandReceipt(id: id, status: "failed", message: action == "stop" ? ProviderID.geminiStopNotice : "Gemini can’t do that from the controller yet.")
-        }
         if isDemo {
             let receipt = CommandReceipt(id: id, status: "confirmed", message: "Demo only — no Mac action performed.")
             lastReceipt = receipt; return receipt
@@ -1314,7 +1309,7 @@ final class ControllerStore: ObservableObject {
     }
 
     func refreshArtifacts() async {
-        guard !isDemo, selectedProvider != .gemini, !isBusy, providerInfo?.supports("artifacts") == true else { return }
+        guard !isDemo, !isBusy, providerInfo?.supports("artifacts") == true else { return }
         let generation = gate.generation, provider = selectedProvider
         let chat = selectedChat
         do {
@@ -1363,19 +1358,22 @@ final class ControllerStore: ObservableObject {
         ]
         status = HostStatus(protocolVersion: 1, hostID: identity, hostName: selectedHost?.name ?? "Mini 2",
             providers: ProviderID.allCases.map { provider in
-                var actions = provider == .muse || provider == .gemini ? [] : demoActions.filter { provider == .claude || ["newChat","modelAndEffort","toggleSidebar","toggleTerminal","keyboardShortcuts"].contains($0.id) }
-                if provider == .codex, let index = actions.firstIndex(where: { $0.id == "modelAndEffort" }) {
-                    actions[index].title = "Change model"
-                    actions[index].detail = "Open model and reasoning choices for the current Codex view on your Mac."
+                var actions = provider == .muse ? [] : demoActions.filter { provider == .claude || (provider == .gemini ? ["newChat","modelAndEffort","searchChats","addAttachment","toggleSidebar"].contains($0.id) : ["newChat","modelAndEffort","toggleSidebar","toggleTerminal","keyboardShortcuts"].contains($0.id)) }
+                if provider == .codex || provider == .gemini, let index = actions.firstIndex(where: { $0.id == "modelAndEffort" }) {
+                    actions[index].title = provider == .codex ? "Change model" : "Model"
+                    actions[index].detail = provider == .codex ? "Open model and reasoning choices for the current Codex view on your Mac." : "Open Gemini’s model chooser."
                     actions[index].requiresChat = false
                 }
-                let base = provider == .gemini ? [ProviderID.geminiCapability, "chatActivity", "sendPrompt", "readThread"] : provider == .muse ? ["artifacts"] : provider == .claude ? ["openChat","sendPrompt","stop","artifacts","menuNavigation"] : ["openChat","artifacts","menuNavigation"]
+                if provider == .gemini, let index = actions.firstIndex(where: { $0.id == "addAttachment" }) {
+                    actions[index].title = "Add context"
+                    actions[index].requiresChat = false
+                }
+                let base = provider == .gemini ? [ProviderID.geminiCapability, "chatActivity", "openChat", "sendPrompt", "readThread", "stop", "nativeVoice", "artifacts", "menuNavigation"] : provider == .muse ? ["artifacts"] : provider == .claude ? ["openChat","sendPrompt","stop","artifacts","menuNavigation"] : ["openChat","artifacts","menuNavigation"]
                 return .init(id:provider.rawValue,name:provider.name,installed:true,readiness:"ready",capabilities:base + actions.map(\.id),
-                             reason:"Design preview only. No Mac commands are sent. Native live voice is not connected.",actions:actions)
+                             reason:"Design preview only. No Mac commands are sent.",actions:actions)
             })
-        // Gemini only reports Working or Saved, so it has fewer chats than the others.
         let demoTitles = selectedProvider == .gemini ? ["Research notes", "Trip planning", "Recipe ideas"] : ["Controller app", "OMAC workspace", "Design studio", "Weekly review", "Build notes", "Ideas & experiments"]
-        let demoStates = selectedProvider == .gemini ? ["Working", "Saved", "Saved"] : ["Working", "Unread", "Needs input", "Idle", "Something went wrong", "Idle"]
+        let demoStates = selectedProvider == .gemini ? ["Working", "Unread", "Saved"] : ["Working", "Unread", "Needs input", "Idle", "Something went wrong", "Idle"]
         chats = demoTitles.enumerated().map {
             // One of each light, so the demo shows what the colors mean.
             ChatRecord(id: "demo-\(selectedProvider.rawValue)-\($0.offset)", title: $0.element, state: demoStates[$0.offset])
@@ -1455,7 +1453,6 @@ final class ControllerStore: ObservableObject {
     }
 
     private func loadDemoArtifacts() {
-        guard selectedProvider != .gemini else { artifacts = []; return }
         artifacts = ["Build notes", "Design review", "Test report"].enumerated().map {
             .init(id: "demo-artifact-\($0.offset)", title: $0.element, kind: "text", url: nil,
                   mimeType: "text/plain", hostID: status?.hostID ?? "", provider: selectedProvider.rawValue,

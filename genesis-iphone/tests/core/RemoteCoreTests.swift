@@ -158,15 +158,20 @@ import Foundation
         expect(stage1.isGeminiViewOnly && !stage1.supportsPhoneDictation && stage1.availableActions.isEmpty && stage1.controllerShortcuts.isEmpty && !stage1.navigationOnly,
                "Nothing is offered to run on a view-only Gemini")
         let stage2 = ProviderInfo(id: "gemini", name: "Gemini", installed: true, readiness: "ready",
-                                  capabilities: ["gemini", "chatActivity", "sendPrompt", "stop", "newChat", "artifacts", "nativeVoice", "menuNavigation", "launchApp"], reason: nil)
+                                  capabilities: ["gemini", "chatActivity", "sendPrompt"], reason: nil)
         expect(!stage2.isGeminiViewOnly && stage2.supports("sendPrompt") && stage2.supportsPhoneDictation && stage2.supports("gemini"), "A Gemini that lists sendPrompt can be sent to and dictated")
         for action in ["stop", "newChat", "artifacts", "nativeVoice", "menuNavigation", "launchApp", "readThread"] {
-            expect(!stage2.supports(action), "Stage-2 Gemini still never supports \(action)")
+            expect(!stage2.supports(action), "An older Gemini companion that does not list \(action) does not offer it")
         }
         let stage2Open = ProviderInfo(id: "gemini", name: "Gemini", installed: true, readiness: "ready", capabilities: ["gemini", "chatActivity", "sendPrompt", "openChat"], reason: nil)
         expect(stage2Open.supports("openChat") && !stage2Open.isGeminiViewOnly, "openChat may be listed for Gemini, and is optional")
         expect(Set(stage2.availableActions.map(\.id)) == ["sendPrompt", "dictate"] || Set(stage2.availableActions.map(\.id)).isSubset(of: ["sendPrompt", "dictate"]),
-               "Only Send and Hold to Talk are offered on a sendable Gemini")
+               "Only Send and Hold to Talk are offered on a send-only Gemini companion")
+        let fullGemini = ProviderInfo(id: "gemini", name: "Gemini", installed: true, readiness: "ready",
+                                      capabilities: ["gemini", "chatActivity", "openChat", "sendPrompt", "readThread", "newChat", "nativeVoice", "stop", "artifacts", "menuNavigation"], reason: nil)
+        for action in ["sendPrompt", "openChat", "readThread", "newChat", "nativeVoice", "stop", "artifacts", "menuNavigation"] {
+            expect(fullGemini.supports(action), "A full Gemini companion supports \(action)")
+        }
         let lockedSend = ProviderInfo(id: "gemini", name: "Gemini", installed: true, readiness: "locked", capabilities: ["gemini", "chatActivity", "sendPrompt"], reason: nil)
         expect(!lockedSend.supports("sendPrompt") && !lockedSend.isGeminiViewOnly, "A locked Mac cannot send, but it is not view-only")
         let locked = ProviderInfo(id: "gemini", name: "Gemini", installed: true, readiness: "locked", capabilities: [], reason: nil)

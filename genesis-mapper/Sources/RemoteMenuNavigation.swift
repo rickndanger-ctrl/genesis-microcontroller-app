@@ -21,7 +21,7 @@ import ApplicationServices
         navigator.resetFileEntry()
     }
     private func mode(_ provider: String) -> String? {
-        provider == "claude" ? "Claude" : provider == "codex" ? "Codex" : nil
+        provider == "claude" ? "Claude" : provider == "codex" ? "Codex" : provider == "gemini" ? "Gemini" : nil
     }
     private func accepts(_ session: String, provider: String, chatID: String?, generation: Int) -> Bool {
         lease?.accepts(session: session, provider: provider, chatID: chatID, generation: generation,

@@ -127,7 +127,7 @@ struct SetupView: View {
     private let accent = Color(red: 0.61, green: 0.36, blue: 0.96)
 
     private var installed: Bool { state.place == .applications }
-    private var anyAgent: Bool { state.agents.contains { $0.installed && $0.agent.id != "gemini" } }
+    private var anyAgent: Bool { state.agents.contains { $0.installed } }
     private var paired: Bool { !bridge.devices.isEmpty }
     private var allDone: Bool { installed && state.trusted && anyAgent && paired }
 
@@ -212,7 +212,7 @@ struct SetupView: View {
 
     @ViewBuilder private var accessibilityStep: some View {
         if state.trusted {
-            Text("Allowed. The app can press buttons in Claude, Codex and Muse for you.").font(.callout).foregroundStyle(.secondary)
+            Text("Allowed. The app can press buttons in Claude, Codex, Muse and Gemini for you.").font(.callout).foregroundStyle(.secondary)
         } else {
             Text("macOS asks first. Turn on Agent Micro Controller in the list that opens; this step ticks by itself.").font(.callout)
             HStack {
