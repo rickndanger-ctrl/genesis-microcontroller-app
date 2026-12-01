@@ -1582,23 +1582,23 @@ final class FixtureCredentials: ControllerCredentialVault {
         expect(!sent.contains { $0.hasPrefix("POST /v1/commands") } && !sent.contains { $0.contains("/v1/thread") } && mac.sendCount == 0,
                "Nothing is sent to a stage-1 Mac for Gemini, and its thread is not requested")
 
-        // A stage-2 Mac: Gemini lists sendPrompt (and, optionally, openChat). Sending works like Codex; nothing else does.
-        let sendable = ProviderInfo(id:"gemini",name:"Gemini",installed:true,readiness:"ready",capabilities:["gemini","chatActivity","sendPrompt","openChat"],reason:nil)
+        // A stage-2 Mac: Gemini lists sendPrompt without openChat/stop/newChat/voice. Sending works; unlisted actions stay off.
+        let sendable = ProviderInfo(id:"gemini",name:"Gemini",installed:true,readiness:"ready",capabilities:["gemini","chatActivity","sendPrompt"],reason:nil)
         mac.setProviders([claude, sendable])
         for _ in 0..<100 { await store.refresh(); if !store.isViewOnly { break }; try? await Task.sleep(nanoseconds:10_000_000) }
         expect(!store.isViewOnly && store.selectedProvider == .gemini && store.connectionMessage != ProviderID.viewOnlyNotice,
                "View-only follows the Mac: a Gemini that lists sendPrompt is not view-only, and the status line is the normal one")
         await store.selectChat(chat)
         expect(store.selectedChat?.id == chat.id && !mac.received.contains { $0.0.hasPrefix("POST /v1/commands") },
-               "Selecting a Gemini chat sends no openChat, even when the Mac lists it")
+               "Selecting a Gemini chat without openChat selects locally")
         store.draft = "  "
         expect(!store.canSend, "An empty draft cannot be sent")
         store.draft = "Reviewed Gemini prompt."
         expect(store.canSend && store.canDictate, "A draft can be sent and dictated on a stage-2 Mac")
         let stoppedNow = await store.runAction("stop"), madeNow = await store.runAction("newChat"), voiced = await store.runAction("nativeVoice"), shelf = await store.runAction("artifacts")
-        expect(!stoppedNow && !madeNow && !voiced && !shelf, "Stop, New chat, Mac voice and Artifacts stay unavailable for Gemini")
+        expect(!stoppedNow && !madeNow && !voiced && !shelf, "Stop, New chat, Mac voice and Artifacts stay unavailable when not advertised")
         expect(store.actionUnavailableReason("stop") == ProviderID.geminiStopNotice && store.hint(forAction: "stop").message == ProviderID.geminiStopNotice,
-               "Stop explains why it is unavailable")
+               "Stop explains why it is unavailable on an older companion")
         expect(!mac.received.contains { $0.0.hasPrefix("POST /v1/commands") }, "Unavailable Gemini actions send nothing")
         let delivered = await store.runAction("sendPrompt")
         let posts = mac.received.compactMap { $0.0.hasPrefix("POST /v1/commands") ? try? JSONDecoder().decode(RemoteCommand.self, from: $0.2) : nil }
@@ -1617,7 +1617,25 @@ final class FixtureCredentials: ControllerCredentialVault {
         _ = await store.runAction("sendPrompt")
         expect(mac.sendCount == 2 && !store.canSend, "A pending Gemini Send blocks another until it is resolved")
         let all = mac.received.compactMap { $0.0.hasPrefix("POST /v1/commands") ? try? JSONDecoder().decode(RemoteCommand.self, from: $0.2) : nil }
-        expect(!all.contains { $0.action != "sendPrompt" }, "No openChat, stop or newChat is ever posted for Gemini")
+        expect(!all.contains { $0.action != "sendPrompt" }, "No unlisted command is ever posted for Gemini")
+        store.acknowledgeUncertainSend(wasSent: true)
+        mac.setUncertain(false); mac.setReceiptMissing(false)
+
+        // Full Gemini companion (0.9.2+): openChat, Voice mode, Stop, New chat and Artifacts all work.
+        let newChatAction = RemoteAction(id:"newChat",title:"New chat",group:"Navigate",detail:"Start a new Gemini conversation.",requiresChat:false,changesChat:true)
+        let fullGemini = ProviderInfo(id:"gemini",name:"Gemini",installed:true,readiness:"ready",
+            capabilities:["gemini","chatActivity","openChat","sendPrompt","readThread","newChat","nativeVoice","stop","artifacts"],reason:nil,actions:[newChatAction])
+        mac.setProviders([claude, fullGemini])
+        for _ in 0..<100 { await store.refresh(); if store.providerInfo?.supports("nativeVoice") == true { break }; try? await Task.sleep(nanoseconds:10_000_000) }
+        expect(store.canRunAction("nativeVoice") && store.canRunAction("stop") && store.canRunAction("newChat"), "Full Gemini enables Voice mode, Stop and New chat")
+        let voiceOK = await store.runAction("nativeVoice")
+        let stopOK = await store.runAction("stop")
+        let newOK = await store.runAction("newChat")
+        expect(voiceOK && stopOK && newOK, "Gemini Voice mode, Stop and New chat execute against a capable Mac")
+        let fullPosts = mac.received.compactMap { $0.0.hasPrefix("POST /v1/commands") ? try? JSONDecoder().decode(RemoteCommand.self, from: $0.2) : nil }
+        expect(fullPosts.contains { $0.provider == "gemini" && $0.action == "nativeVoice" }, "Voice mode posts nativeVoice for gemini")
+        expect(fullPosts.contains { $0.provider == "gemini" && $0.action == "stop" }, "Stop posts stop for gemini")
+        expect(fullPosts.contains { $0.provider == "gemini" && $0.action == "newChat" }, "New chat posts newChat for gemini")
         try await geminiThreadRegression()
     }
 

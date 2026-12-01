@@ -45,7 +45,7 @@ final class MenuNavigator {
         return nil
     }
     static func bundle(for mode:String)->String? {
-        mode=="Claude" ? "com.anthropic.claudefordesktop" : mode=="Codex" ? "com.openai.codex" : nil
+        mode=="Claude" ? "com.anthropic.claudefordesktop" : mode=="Codex" ? "com.openai.codex" : mode=="Gemini" ? "com.google.GeminiMacOS" : nil
     }
     private static func value(_ e:AXUIElement,_ key:String)->CFTypeRef? {
         AXUIElementSetMessagingTimeout(e,0.03)

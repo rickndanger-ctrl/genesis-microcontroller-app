@@ -35,6 +35,7 @@ import CoreImage.CIFilterBuiltins
     private var server:RemoteHTTPServer?
     private let access=ClaudeAccess()
     private let muse=MuseAccess()
+    private let geminiAccess=GeminiAccess()
     private let menuNavigation=RemoteMenuNavigation()
     private var displaySession=RemoteDisplaySession()
     private var displayExpiryTask:Task<Void,Never>?
@@ -46,7 +47,7 @@ import CoreImage.CIFilterBuiltins
     /// Titles carried by more than one chat at the last listing, per app.
     private var claudeLeftOut=Set<String>(),museLeftOut=Set<String>()
     /// Chats that finished working and have not been looked at from a controller; see DoneLatch.
-    private var claudeLatch=DoneLatch(),museLatch=DoneLatch()
+    private var claudeLatch=DoneLatch(),museLatch=DoneLatch(),geminiLatch=DoneLatch()
     /// Muse's last full chat list, kept for while an unnamed side chat hides it.
     private var museLastChats=[RemoteChat]()
     private var museNewChat=NewSideChatTracker()
@@ -209,10 +210,27 @@ import CoreImage.CIFilterBuiltins
                 return RemoteProvider(id:provider,name:"Codex",installed:installed,readiness:readiness,capabilities:capabilities,reason:reason,actions:CodexNativeActions.descriptors)
             }
             if provider=="gemini" {
-                // The list and its lights come from Gemini's own summary database. Only sendPrompt (and openChat, which just checks the chat) is accepted.
+                // Chat list, threads and Send use Gemini's local files and bundled CLI; Voice mode, Stop and desktop actions use Accessibility.
                 let ready=installed && !isLocked && geminiReadable
-                let reason=isLocked ? "Unlock this Mac to read Gemini\u{2019}s chats.":!installed ? "Install Gemini on this Mac.":geminiCheckedAt==nil ? "Checking this Mac\u{2019}s Gemini chats\u{2026}":geminiReadable ? (geminiTool() != nil ? "Chats, their messages, their activity and Send are connected. Send opens Gemini in the background if it is closed. Stop, new chats and voice are not available.":"Chats, their messages and their activity are shown. Send needs the command inside the Gemini app, which was not found."):GeminiChatList.unreadableReason(geminiReading)
-                return RemoteProvider(id:provider,name:"Gemini",installed:installed,readiness:isLocked ? "locked":ready ? "ready":"unavailable",capabilities:ready ? [GeminiChatList.capability,"chatActivity","openChat",GeminiThread.capability]+(geminiTool() != nil ? ["sendPrompt"]:[]):[],reason:reason,actions:[])
+                let hasTool=geminiTool() != nil
+                let axTrusted=AXIsProcessTrusted()
+                let desktopReady = !isLocked && running && axTrusted
+                let voiceReady = !isLocked && installed && axTrusted
+                var capabilities:[String]=["artifacts"]
+                if ready {
+                    capabilities.append(contentsOf:[GeminiChatList.capability,"chatActivity","openChat",GeminiThread.capability])
+                    if hasTool { capabilities.append(contentsOf:["sendPrompt","newChat"]) }
+                    if voiceReady { capabilities.append("nativeVoice") }
+                    if desktopReady {
+                        capabilities.append(contentsOf:["stop","menuNavigation"] + RemoteGemini.desktopActions.map(\.id))
+                    } else if !running {
+                        capabilities.append("launchApp")
+                    }
+                } else if !isLocked, installed, !running {
+                    capabilities.append("launchApp")
+                }
+                let reason=isLocked ? "Unlock this Mac to use Gemini.":!installed ? "Install Gemini on this Mac.":geminiCheckedAt==nil ? "Checking this Mac\u{2019}s Gemini chats\u{2026}":geminiReadable ? (hasTool ? (desktopReady ? "Chats, threads, Send, New chat, Voice mode, Stop and desktop actions are connected.":axTrusted ? "Chats, threads, Send, New chat and Voice mode are connected. Open Gemini for Stop and desktop actions.":"Chats, threads, Send and New chat are connected. Allow Accessibility for Agent Micro Controller to use Voice mode, Stop and desktop actions."):"Chats, threads and activity are shown. Send needs the command inside the Gemini app, which was not found."):GeminiChatList.unreadableReason(geminiReading)
+                return RemoteProvider(id:provider,name:"Gemini",installed:installed,readiness:isLocked ? "locked":ready ? "ready":"unavailable",capabilities:capabilities,reason:reason,actions:RemoteGemini.allActions)
             }
             if provider=="muse" {
                 // Chats open through Accessibility. A draft is pasted into Muse's
@@ -263,8 +281,12 @@ import CoreImage.CIFilterBuiltins
         if let current=geminiRefresh {flight=current}
         else {flight=(UUID(),Task.detached(priority:.utility){GeminiChatList.read()});geminiRefresh=flight}
         let reading=await flight.task.value
-        let records:[RemoteChat]
-        if case .rows(let rows)=reading {records=GeminiChatList.offered(rows,now:Date()).map{RemoteChat(id:$0.id,title:$0.title,state:$0.state)}} else {records=[]}
+        var records:[RemoteChat]
+        if case .rows(let rows)=reading {
+            let base=GeminiChatList.offered(rows,now:Date()).map{RemoteChat(id:$0.id,title:$0.title,state:$0.state)}
+            let reported=geminiLatch.observe(base.map{(id:$0.id,state:$0.state)})
+            records=base.map{RemoteChat(id:$0.id,title:$0.title,state:reported[$0.id] ?? $0.state)}
+        } else {records=[]}
         if reading == .busy,geminiReadable,geminiBusyStreak<2 {
             if geminiRefresh?.id==flight.id {geminiBusyStreak += 1;geminiCheckedAt=Date();geminiRefresh=nil}
             return isLocked ? []:geminiChats
@@ -309,11 +331,13 @@ import CoreImage.CIFilterBuiltins
             && CodexQueuePolicy.usesDefaultHome(environment:ProcessInfo.processInfo.environment,home:FileManager.default.homeDirectoryForCurrentUser)
         items += SelfCheck.codex(.init(installed:installed(codexBundle),running:running(codexBundle),inventoryReachable:codexInventoryAvailable,savedChats:saved.count,menuBarReadable:menus,queueAvailable:queue),mac:mac)
         let geminiInstalled=installed(GeminiChatList.bundle)
+        let geminiRunning=running(GeminiChatList.bundle)
         let geminiSeen:[RemoteChat]=mac.unlocked && geminiInstalled ? await loadGeminiChats(force:true):[]
         // Layout of the newest offered chat's own file; no message is read.
         let firstChat=geminiSeen.first?.id
         let threadProblem:String?=await Task.detached(priority:.utility){firstChat.map{GeminiThread.layoutProblem(chatID:$0)} ?? GeminiThread.noChatToCheck}.value
-        items += SelfCheck.gemini(.init(installed:geminiInstalled,running:running(GeminiChatList.bundle),databaseReadable:geminiReadable,chats:geminiSeen.count,problem:GeminiChatList.unreadableReason(geminiReading),sendCommandFound:geminiTool() != nil,hubLive:geminiTool().flatMap{GeminiSend.discoverHub(tool:$0)} != nil,threadsReadable:geminiReadable && threadProblem==nil,threadsProblem:threadProblem ?? ""),mac:mac)
+        let geminiUI=readable && geminiRunning ? geminiAccess.selfCheck() : (windowFound:false,voiceFound:false)
+        items += SelfCheck.gemini(.init(installed:geminiInstalled,running:geminiRunning,databaseReadable:geminiReadable,chats:geminiSeen.count,problem:GeminiChatList.unreadableReason(geminiReading),sendCommandFound:geminiTool() != nil,hubLive:geminiTool().flatMap{GeminiSend.discoverHub(tool:$0)} != nil,threadsReadable:geminiReadable && threadProblem==nil,threadsProblem:threadProblem ?? "",voiceControlFound:geminiUI.voiceFound),mac:mac)
         let report=RemoteSelfCheck(checkedAt:Date(),companionVersion:Self.companionVersion,summary:SelfCheck.summary(items),items:items)
         lastSelfCheck=report
         return report
@@ -392,17 +416,8 @@ import CoreImage.CIFilterBuiltins
     }
     /// The tool inside the installed Gemini app, when it is there and looks like Google's.
     private func geminiTool()->URL? {NSWorkspace.shared.urlForApplication(withBundleIdentifier:GeminiChatList.bundle).flatMap(GeminiSend.tool)}
-    /// Gemini accepts a prompt for a chat in its list. Nothing else works: the window cannot be switched, stopped, or given a new chat from here.
-    private func executeGemini(_ command:RemoteCommand) async -> RemoteReceipt {
-        func result(_ state:String,_ message:String)->RemoteReceipt {RemoteReceipt(id:command.id,status:state,message:message)}
-        guard ["openChat","sendPrompt"].contains(command.action) else{return result("failed",GeminiChatList.refusal(for:command.action))}
-        guard enabled,!isLocked else{return result("failed","Unlock this Mac to use Gemini.")}
-        let offered=await loadGeminiChats(force:true)
-        guard !isLocked,case .ok(let chatID)=GeminiSend.checkChat(command.chatID,offered:offered.map(\.id)) else{return result("failed",GeminiSend.notOffered)}
-        if command.action=="openChat" {return result("confirmed",GeminiSend.selected)}
-        if let problem=GeminiSend.promptProblem(command.text) {return result("failed",problem+" Nothing was sent.")}
-        guard let text=command.text,let tool=geminiTool() else{return result("failed",GeminiSend.toolMissing)}
-        // Gemini's hub exists only while the app runs. Start the app without bringing it forward, then wait for the hub.
+    /// Ensures Gemini's local hub is reachable, starting Gemini without activating it when closed.
+    private func geminiHub(tool:URL) async -> GeminiSend.Hub? {
         func running()->Bool {NSRunningApplication.runningApplications(withBundleIdentifier:GeminiChatList.bundle).contains{!$0.isTerminated}}
         if !running(),let application=NSWorkspace.shared.urlForApplication(withBundleIdentifier:GeminiChatList.bundle) {
             let configuration=NSWorkspace.OpenConfiguration();configuration.activates=false;configuration.addsToRecentItems=false
@@ -414,12 +429,84 @@ import CoreImage.CIFilterBuiltins
             try? await Task.sleep(nanoseconds:400_000_000)
             hub=GeminiSend.discoverHub(tool:tool)
         }
-        guard enabled,!isLocked,let hub else{return result("failed",GeminiSend.closed)}
+        return enabled && !isLocked ? hub : nil
+    }
+    /// Gemini supports chat selection, Send, New chat, Voice mode, Stop and desktop actions.
+    private func executeGemini(_ command:RemoteCommand) async -> RemoteReceipt {
+        func result(_ state:String,_ message:String,_ active:RemoteChat?=nil)->RemoteReceipt {RemoteReceipt(id:command.id,status:state,message:message,activeChat:active)}
+        guard enabled,!isLocked else{return result("failed","Unlock this Mac to use Gemini.")}
+        func axContextOK()->Bool {self.enabled && !self.isLocked && AXIsProcessTrusted()}
+        if command.action=="newChat" {
+            let placeholder=RemoteChat(id:GeminiSend.newChatID,title:GeminiSend.newChatTitle,state:"Current")
+            if AXIsProcessTrusted(),geminiAccess.app != nil {
+                _ = await geminiAccess.openNewConversation(contextIsCurrent:axContextOK)
+            }
+            return result("confirmed",GeminiSend.newChatReady,placeholder)
+        }
+        if command.action=="nativeVoice" {
+            guard AXIsProcessTrusted() else{return result("failed","Allow Accessibility for Agent Micro Controller to use Gemini Voice mode.")}
+            let isNew = command.chatID == GeminiSend.newChatID
+            var title:String?=nil
+            if !isNew,let id=command.chatID,!id.isEmpty {
+                let offered=await loadGeminiChats(force:true)
+                title=offered.first(where:{$0.id==id})?.title
+            }
+            let outcome=await geminiAccess.toggleVoice(chatTitle:title,isNewChat:isNew,contextIsCurrent:axContextOK)
+            return result(outcome.status,outcome.message)
+        }
+        if let desktop=RemoteGemini.desktopAction(command.action) {
+            guard AXIsProcessTrusted() else{return result("failed","Allow Accessibility for Agent Micro Controller to use Gemini desktop actions.")}
+            let outcome=await geminiAccess.performAction(desktop.id,title:desktop.title,contextIsCurrent:axContextOK)
+            return result(outcome.status,outcome.message)
+        }
+        if command.action=="openChat",command.chatID==GeminiSend.newChatID {
+            let placeholder=RemoteChat(id:GeminiSend.newChatID,title:GeminiSend.newChatTitle,state:"Current")
+            return result("confirmed",GeminiSend.newChatReady,placeholder)
+        }
+        if command.action=="sendPrompt",command.chatID==GeminiSend.newChatID {
+            if let problem=GeminiSend.promptProblem(command.text) {return result("failed",problem+" Nothing was sent.")}
+            guard let text=command.text,let tool=geminiTool() else{return result("failed",GeminiSend.toolMissing)}
+            guard let hub=await geminiHub(tool:tool) else{return result("failed",GeminiSend.closed)}
+            let created=await GeminiSend.createConversation(tool:tool,hub:hub,text:text)
+            guard created.receipt.status=="confirmed",let newID=created.chatID else{return result(created.receipt.status,created.receipt.message)}
+            geminiLatch.acknowledge(newID)
+            var active=RemoteChat(id:newID,title:GeminiSend.newChatTitle,state:"Working")
+            for _ in 0..<5 {
+                let refreshed=await loadGeminiChats(force:true)
+                if let match=refreshed.first(where:{$0.id==newID}) {active=match;break}
+                try? await Task.sleep(nanoseconds:300_000_000)
+            }
+            Task {try? await Task.sleep(nanoseconds:1_500_000_000);_ = await self.loadGeminiChats(force:true)}
+            return result(created.receipt.status,created.receipt.message,active)
+        }
+        guard ["openChat","sendPrompt","stop"].contains(command.action) else{return result("failed",GeminiChatList.refusal(for:command.action))}
+        let offered=await loadGeminiChats(force:true)
+        guard !isLocked,case .ok(let chatID)=GeminiSend.checkChat(command.chatID,offered:offered.map(\.id)) else{return result("failed",GeminiSend.notOffered)}
+        let target=offered.first(where:{$0.id==chatID})
+        if command.action=="openChat" {
+            geminiLatch.acknowledge(chatID)
+            if AXIsProcessTrusted(),geminiAccess.app != nil,let title=target?.title {
+                _ = await geminiAccess.openChat(title:title,contextIsCurrent:axContextOK)
+            }
+            return result("confirmed",target.map{"Opened \($0.title)."} ?? GeminiSend.selected)
+        }
+        if command.action=="stop" {
+            guard AXIsProcessTrusted() else{return result("failed","Allow Accessibility for Agent Micro Controller to stop Gemini.")}
+            guard let title=target?.title else{return result("failed",GeminiSend.notOffered)}
+            let outcome=await geminiAccess.stopChat(title:title,contextIsCurrent:axContextOK)
+            Task {_ = await self.loadGeminiChats(force:true)}
+            return result(outcome.status,outcome.message)
+        }
+        if let problem=GeminiSend.promptProblem(command.text) {return result("failed",problem+" Nothing was sent.")}
+        guard let text=command.text,let tool=geminiTool() else{return result("failed",GeminiSend.toolMissing)}
+        // Gemini's hub exists only while the app runs. Start the app without bringing it forward, then wait for the hub.
+        guard let hub=await geminiHub(tool:tool) else{return result("failed",GeminiSend.closed)}
         switch await GeminiSend.checkHub(hub,chatID:chatID) {
         case .ready:break
         case .unknownChat:return result("failed","The running Gemini does not know this chat. Refresh the chats; nothing was sent.")
         case .unreachable:return result("failed","Gemini did not answer on this Mac. Open Gemini, then send again. Nothing was sent.")
         }
+        geminiLatch.acknowledge(chatID)
         let outcome=await GeminiSend.send(tool:tool,hub:hub,chatID:chatID,text:text)
         // Let the light come on promptly, without holding the receipt back: read the list again now and once more as the run shows up.
         Task {_ = await self.loadGeminiChats(force:true);try? await Task.sleep(nanoseconds:1_500_000_000);_ = await self.loadGeminiChats(force:true)}
@@ -427,7 +514,7 @@ import CoreImage.CIFilterBuiltins
     }
     private func launchApp(_ command:RemoteCommand) async -> RemoteReceipt {
         func result(_ state:String,_ message:String)->RemoteReceipt {RemoteReceipt(id:command.id,status:state,message:message)}
-        let names=["claude":"Claude","muse":"Muse","codex":"Codex"],bundles=["claude":access.bundle,"muse":MuseAccess.bundle,"codex":"com.openai.codex"]
+        let names=["claude":"Claude","muse":"Muse","codex":"Codex","gemini":"Gemini"],bundles=["claude":access.bundle,"muse":MuseAccess.bundle,"codex":"com.openai.codex","gemini":GeminiChatList.bundle]
         guard let name=names[command.provider],let bundle=bundles[command.provider] else{return result("failed","Unknown app.")}
         guard !isLocked else{return result("failed","Unlock this Mac to open \(name).")}
         func running()->Bool {NSRunningApplication.runningApplications(withBundleIdentifier:bundle).contains{!$0.isTerminated}}
@@ -755,7 +842,7 @@ import CoreImage.CIFilterBuiltins
             if request.method=="GET",path=="/v1/diagnostics/selfcheck" {return .json(await selfCheck())}
             if request.method=="GET",path=="/v1/diagnostics/outline" {
                 // Control names only, for working out what screen an app is on.
-                let bundles=["claude":access.bundle,"muse":MuseAccess.bundle,"codex":"com.openai.codex"]
+                let bundles=["claude":access.bundle,"muse":MuseAccess.bundle,"codex":"com.openai.codex","gemini":GeminiChatList.bundle]
                 guard let bundle=bundles[parameter("provider")] else{return .error(422,"Unknown provider.")}
                 guard !isLocked,AXIsProcessTrusted() else{return .error(423,"Unlock the Mac and enable Accessibility first.")}
                 return .json(["lines":MuseAccess.outline(bundle:bundle)])
@@ -799,6 +886,7 @@ import CoreImage.CIFilterBuiltins
         func unavailable(_ message:String)->ThreadSnapshot {.unavailable(provider:provider,chatID:chatID,message)}
         guard !isLocked else{return unavailable("Unlock this Mac to read this chat.")}
         if provider=="gemini" {
+            if chatID==GeminiSend.newChatID {return unavailable("No messages yet. Send your first prompt or start Voice mode.")}
             // Gemini keeps each conversation in its own file. The chat must be one the list offers; the read runs off the main actor and never logs text.
             guard NSWorkspace.shared.urlForApplication(withBundleIdentifier:GeminiChatList.bundle) != nil else{return unavailable(GeminiThread.notInstalled)}
             let offered=await loadGeminiChats()
@@ -862,7 +950,7 @@ import CoreImage.CIFilterBuiltins
             guard let target=resolveClaudeTarget(chatID) else{return false}
             return access.current(target.title)
         }
-        return ["claude","codex"].contains(provider)
+        return ["claude","codex","gemini"].contains(provider)
     }
     private func resolveClaudeTarget(_ id:String)->RemoteChat? {
         let savedSlots=(try? seededProfile("claude").slots) ?? []
@@ -1024,8 +1112,6 @@ import CoreImage.CIFilterBuiltins
     func execute(_ command:RemoteCommand) async -> RemoteReceipt {
         func result(_ state:String,_ message:String)->RemoteReceipt {RemoteReceipt(id:command.id,status:state,message:message)}
         guard let store else{return result("failed","Remote storage unavailable.")}
-        // Gemini takes openChat (a check only) and sendPrompt; everything else is refused. Decided before any other provider's path can claim the command.
-        if command.provider=="gemini" {return await executeGemini(command)}
         if RemoteNavigationLease.commands.contains(command.action) {
             let previousID=command.provider=="claude" && command.action=="menuSelect" ? verifiedActiveClaudeChat()?.id:nil
             let outcome=await menuNavigation.perform(action:command.action,session:command.navigationSession ?? "",provider:command.provider,chatID:command.chatID,generation:command.generation,isCurrent:{self.navigationContextIsCurrent(provider:command.provider,chatID:command.chatID)})
@@ -1052,6 +1138,7 @@ import CoreImage.CIFilterBuiltins
         }
         if command.action=="launchApp" {return await launchApp(command)}
         if command.action=="restartService" {return await restartCodexService(command)}
+        if command.provider=="gemini" {return await executeGemini(command)}
         if command.provider=="muse" {return await executeMuse(command)}
         if command.provider=="codex" {
             if command.action=="sendPrompt" {
@@ -1267,7 +1354,7 @@ struct RemotePairingView:View {
                 Text("Version \(GenesisRemoteBridge.companionVersion)").font(.caption).foregroundStyle(.secondary)
                 Button(bridge.checking ? "Checking…":"Run check"){Task{_ = await bridge.selfCheck()}}.disabled(bridge.checking)
             }
-            Text("Looks for each control the phone relies on in Claude, Muse and Codex. Nothing is sent or changed, except that Muse’s chat list is shown so its chats can be counted.").font(.caption).foregroundStyle(.secondary)
+            Text("Looks for each control the phone relies on in Claude, Muse, Codex and Gemini. Nothing is sent or changed, except that Muse’s chat list is shown so its chats can be counted.").font(.caption).foregroundStyle(.secondary)
             if let report=bridge.lastSelfCheck {
                 Text(report.summary).font(.callout.weight(.semibold))
                 ForEach(Array(report.items.enumerated()),id:\.offset) { _,item in

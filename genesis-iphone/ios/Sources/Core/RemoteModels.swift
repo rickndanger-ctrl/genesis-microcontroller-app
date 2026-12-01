@@ -49,9 +49,14 @@ struct ProviderInfo: Codable, Equatable, Identifiable {
     var actions: [RemoteAction]? = nil
     func supports(_ action: String) -> Bool {
         guard capabilities.contains(action) else { return false }
-        // Gemini offers reading chats, their activity and their threads, and sending to a chat by its ID. Whatever else a Mac lists
-        // (stop, new chat, artifacts, menus) is not offered. `openChat` is allowed to be listed, but the app never sends it.
-        if id == ProviderID.gemini.rawValue { return [ProviderID.geminiCapability, "chatActivity", "sendPrompt", "openChat", "readThread"].contains(action) && installed && readiness == "ready" }
+        // View-only Gemini companions (without sendPrompt) only offer reading chats, activity and threads.
+        // Newer companions advertise the exact Gemini capabilities available (sendPrompt, newChat, nativeVoice, stop, artifacts, desktop actions).
+        if id == ProviderID.gemini.rawValue {
+            if isGeminiViewOnly { return [ProviderID.geminiCapability, "chatActivity", "readThread"].contains(action) && installed && readiness == "ready" }
+            if action == "artifacts" { return true }
+            if action == "launchApp" { return installed && readiness != "locked" }
+            return installed && readiness == "ready"
+        }
         if action == "artifacts" { return true } // Registered exports do not require an interactive desktop.
         if action == "launchApp" { return installed && readiness == "closed" } // Only offered while the app is shut.
         // The Mac offers this only while the app's background service cannot be reached.

@@ -170,17 +170,22 @@ import Foundation
     }
 
     static func geminiChecks() {
-        func gem(installed: Bool = true, readable: Bool = true, chats: Int = 2, problem: String = "") -> SelfCheck.Gemini {
-            .init(installed: installed, running: false, databaseReadable: readable, chats: chats, problem: problem, threadsReadable: readable)
+        func gem(installed: Bool = true, running: Bool = false, readable: Bool = true, chats: Int = 2, problem: String = "", voice: Bool = false) -> SelfCheck.Gemini {
+            .init(installed: installed, running: running, databaseReadable: readable, chats: chats, problem: problem, threadsReadable: readable, voiceControlFound: voice)
         }
         let healthy = SelfCheck.gemini(gem(), mac: good)
-        expect(healthy.map(\.name) == ["Chat list", "Chats", "Threads", "Send"] && healthy.filter { $0.name != "Send" }.allSatisfy { $0.ok && $0.provider == "gemini" }, "A healthy Gemini returns its items, and needs neither Accessibility nor an open app")
+        expect(healthy.map(\.name) == ["Chat list", "Chats", "Threads", "Send", "Voice & controls"] && healthy.filter { $0.name != "Send" && $0.name != "Voice & controls" }.allSatisfy { $0.ok && $0.provider == "gemini" }, "A healthy Gemini returns its items, and reading needs neither Accessibility nor an open app")
         expect(item(healthy, "Chats")?.detail == "2 chats offered.", "Gemini chats gives the count")
+        expect(item(healthy, "Voice & controls")?.ok == false && item(healthy, "Voice & controls")?.detail.contains("Open Gemini") == true, "A closed Gemini explains how to enable Voice mode and controls")
+        let noAX = SelfCheck.gemini(gem(running: true), mac: .init(unlocked: true, accessibility: false))
+        expect(item(noAX, "Voice & controls")?.ok == false && item(noAX, "Voice & controls")?.detail.contains("Accessibility") == true, "Running Gemini without Accessibility asks for Accessibility")
+        let voiceReady = SelfCheck.gemini(gem(running: true, voice: true), mac: good)
+        expect(item(voiceReady, "Voice & controls")?.ok == true && item(voiceReady, "Voice & controls")?.detail.contains("Voice mode") == true, "Running Gemini with Accessibility and Voice button passes")
         let missing = SelfCheck.gemini(gem(installed: false), mac: .init(unlocked: false, accessibility: false))
         expect(missing.count == 1 && missing[0].name == "Installed" && !missing[0].ok, "Gemini not installed returns one item")
         expect(SelfCheck.gemini(gem(), mac: .init(unlocked: false, accessibility: true)).first?.name == "Reachable", "A locked Mac returns one Reachable item for Gemini")
         let broken = SelfCheck.gemini(gem(readable: false, chats: 0, problem: "Layout changed."), mac: good)
-        expect(broken.count == 4 && !broken[0].ok && broken[0].detail == "Layout changed." && !broken[1].ok, "An unreadable list fails both items and says why")
+        expect(broken.count == 5 && !broken[0].ok && broken[0].detail == "Layout changed." && !broken[1].ok, "An unreadable list fails both items and says why")
         expect(!SelfCheck.gemini(gem(chats: 0), mac: good)[1].ok, "No chats is flagged")
         expect(item(healthy, "Threads")?.ok == true && !broken[2].ok && broken[2].provider == "gemini", "Gemini Threads is ok when conversations read, failed when not")
         var drifted = gem(); drifted.threadsReadable = false; drifted.threadsProblem = "Layout moved."

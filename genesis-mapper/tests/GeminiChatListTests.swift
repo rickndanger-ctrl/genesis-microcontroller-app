@@ -162,11 +162,11 @@ import SQLite3
         expect(!GeminiChatList.columns.contains("preview") && !GeminiChatList.columns.contains("raw_summary") && GeminiChatList.columns.count == 8, "preview and raw_summary are never selected")
         expect(!source.contains("SQLITE_OPEN_READWRITE") && !source.contains("SQLITE_OPEN_CREATE") && source.components(separatedBy: "sqlite3_exec").count == 1, "the reader only opens read-only and runs no statements besides its two reads")
 
-        // The bridge: refusals and no fall-through to another provider.
+        // The bridge: Gemini routes to executeGemini before any other provider path (after shared menu/artifact/launch routes).
         let bridge = try String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/RemoteBridge.swift").path, encoding: .utf8)
         let execute = bridge.components(separatedBy: "func execute(_ command:RemoteCommand) async -> RemoteReceipt {")[1]
         let gate = execute.range(of: "command.provider==\"gemini\"")!.lowerBound
-        expect(gate < execute.range(of: "RemoteNavigationLease.commands.contains")!.lowerBound && gate < execute.range(of: "command.action==\"openArtifact\"")!.lowerBound && gate < execute.range(of: "command.action==\"launchApp\"")!.lowerBound, "every Gemini command is refused before any other path")
+        expect(gate < execute.range(of: "command.provider==\"muse\"")!.lowerBound && gate < execute.range(of: "command.provider==\"codex\"")!.lowerBound && gate < execute.range(of: "guard command.provider==\"claude\"")!.lowerBound, "Gemini routes to executeGemini before any other provider")
         expect(GeminiChatList.refusal(for: "stop") == GeminiSend.stopRefusal && GeminiChatList.refusal(for: "newChat").contains("new Gemini chat") && !GeminiChatList.refusal(for: "nativeVoice").isEmpty, "refusal wording")
         let thread = bridge.components(separatedBy: "private func readThread(")[1].components(separatedBy: "/// One Muse read per chat")[0]
         expect(thread.contains("provider==\"gemini\"") && thread.contains("GeminiThread.snapshot") && !thread.contains("default:\n            return await museThread"), "Gemini threads have their own reader and the default no longer reads Muse")

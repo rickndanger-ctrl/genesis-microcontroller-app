@@ -47,6 +47,8 @@ xcrun swiftc -parse-as-library "$ROOT/Sources/GeminiChatList.swift" "$ROOT/Sourc
 "$ROOT/test-build/gemini-chat-list"
 xcrun swiftc -parse-as-library "$ROOT/Sources/GeminiChatList.swift" "$ROOT/Sources/GeminiSend.swift" "$ROOT/tests/GeminiSendTests.swift" -o "$ROOT/test-build/gemini-send"
 "$ROOT/test-build/gemini-send"
+xcrun swiftc -parse-as-library "$ROOT/Sources/GeminiChatList.swift" "$ROOT/Sources/GeminiSend.swift" "$ROOT/Sources/GeminiAccess.swift" "$ROOT/tests/GeminiAccessTests.swift" -framework AppKit -framework ApplicationServices -o "$ROOT/test-build/gemini-access"
+"$ROOT/test-build/gemini-access"
 xcrun swiftc -O -swift-version 5 -parse-as-library "$ROOT/Sources/GeminiChatList.swift" "$ROOT/Sources/GeminiSend.swift" "$ROOT/Sources/GeminiThread.swift" "$ROOT/Sources/ThreadReader.swift" "$ROOT/Sources/CodexReadOnly.swift" "$ROOT/Sources/CodexActivity.swift" "$ROOT/tests/GeminiThreadTests.swift" -o "$ROOT/test-build/gemini-thread"
 "$ROOT/test-build/gemini-thread"
 sh "$ROOT/test-display-session.sh"

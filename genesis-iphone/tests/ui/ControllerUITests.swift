@@ -1163,8 +1163,11 @@ final class ControllerUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "Show me the latest changes and what still needs attention.")
         saveFullscreenScreenshot("Gemini dashboard")
         app.buttons["Stop"].tap()
-        XCTAssertTrue(app.staticTexts["Gemini can’t be stopped from the controller. Stop it in Gemini on the Mac."].waitForExistence(timeout: 3),
-                      "Stop explains that Gemini can't be stopped here")
+        XCTAssertTrue(app.staticTexts["Demo only — no Mac action performed."].waitForExistence(timeout: 3),
+                      "Stop runs in Gemini demo")
+        app.buttons["Voice"].tap()
+        XCTAssertTrue(app.staticTexts["Demo only — no Mac action performed."].waitForExistence(timeout: 3),
+                      "Voice mode runs in Gemini demo")
         XCTAssertFalse(app.alerts["Controller update"].exists)
         app.buttons["Send"].tap()
         let cleared = NSPredicate { _, _ in (field.value as? String) == "Hold the microphone, or type a draft…" || (field.value as? String) == "" }

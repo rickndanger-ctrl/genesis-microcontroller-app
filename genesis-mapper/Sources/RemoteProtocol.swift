@@ -107,8 +107,8 @@ enum RemotePolicy {
     static func validate(_ command: RemoteCommand, hostID: String) throws {
         guard UUID(uuidString: command.id) != nil, command.hostID == hostID,
               providers.contains(command.provider), commands.contains(command.action), command.generation >= 0 else { throw RemoteFault(status:422,message:"Invalid command or host identity.") }
-        // Muse's call belongs to the assistant, not to a chat, so it needs none.
-        let needsChat = command.action == "nativeVoice" ? command.provider != "muse" : ["openChat", "sendPrompt", "stop"].contains(command.action)
+        // Muse's call and Gemini's Voice mode can start without a chat chosen.
+        let needsChat = command.action == "nativeVoice" ? !["muse", "gemini"].contains(command.provider) : ["openChat", "sendPrompt", "stop"].contains(command.action)
         if (needsChat || (command.provider == "claude" && RemoteActionCatalog.claudeEntry(command.action)?.action.requiresChat == true)), command.chatID?.isEmpty != false { throw RemoteFault(status:422,message:"Choose a chat first.") }
         if RemoteActionCatalog.menuIDs.contains(command.action), UUID(uuidString:command.navigationSession ?? "") == nil {throw RemoteFault(status:422,message:"Open and refresh a controller menu first.")}
         if command.action == "sendPrompt", command.text?.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty != false { throw RemoteFault(status:422,message:"The prompt is empty.") }
@@ -122,8 +122,8 @@ enum RemotePolicy {
         for slot in profile.slots {
             guard ["empty","chat","action"].contains(slot.kind), slot.title.count <= 240, slot.targetID.count <= 512 else {throw RemoteFault(status:422,message:"Invalid slot mapping.")}
             if slot.kind == "chat", slot.targetID.isEmpty {throw RemoteFault(status:422,message:"A chat mapping needs a target.")}
-            // Gemini is read-only for now: its keys only point at chats (by exact conversation ID), never at a command.
-            if profile.provider == "gemini", slot.kind == "action" || (slot.kind == "chat" && UUID(uuidString:slot.targetID) == nil) {throw RemoteFault(status:422,message:"Gemini keys can only point at Gemini chats.")}
+            // Gemini chat keys must point at an exact conversation UUID; action shortcuts are validated below.
+            if profile.provider == "gemini", slot.kind == "chat", UUID(uuidString:slot.targetID) == nil {throw RemoteFault(status:422,message:"Gemini chat keys must point at a Gemini chat.")}
             if slot.kind == "action", !(commands + RemoteActionCatalog.localMappingIDs).contains(slot.targetID) {throw RemoteFault(status:422,message:"Unsupported shortcut.")}
         }
     }
@@ -139,6 +139,23 @@ enum RemotePolicy {
 enum RemoteMuse {
     static let capabilities = ["openChat","sendPrompt","nativeVoice","newChat","artifacts"]
     static let actions = [RemoteAction(id:"newChat",title:"New side chat",group:"Navigate",detail:"Open a new side chat in Muse.",requiresChat:false,changesChat:true)]
+}
+
+/// Actions exposed for Gemini, matching the shared catalog IDs so existing icons and UI apply.
+enum RemoteGemini {
+    static let newChatAction = RemoteAction(id:"newChat",title:"New chat",group:"Navigate",detail:"Start a new Gemini conversation.",requiresChat:false,changesChat:true)
+    static let desktopActions: [RemoteAction] = [
+        RemoteAction(id:"modelAndEffort",title:"Model",group:"Compose",detail:"Open Gemini’s model chooser.",requiresChat:false,changesChat:false,opensNavigation:true),
+        RemoteAction(id:"permissionOptions",title:"Permissions",group:"Compose",detail:"Open Gemini’s permissions chooser.",requiresChat:false,changesChat:false,opensNavigation:true),
+        RemoteAction(id:"addAttachment",title:"Add context",group:"Compose",detail:"Open Gemini’s Add context menu.",requiresChat:false,changesChat:false,opensNavigation:true),
+        RemoteAction(id:"searchChats",title:"Search chats",group:"Navigate",detail:"Open Gemini’s conversation search.",requiresChat:false,changesChat:true),
+        RemoteAction(id:"goBack",title:"Go back",group:"Navigate",detail:"Go back in Gemini navigation history.",requiresChat:false,changesChat:true),
+        RemoteAction(id:"goForward",title:"Go forward",group:"Navigate",detail:"Go forward in Gemini navigation history.",requiresChat:false,changesChat:true),
+        RemoteAction(id:"toggleSidebar",title:"Toggle sidebar",group:"Panels",detail:"Show or hide Gemini’s sidebar.",requiresChat:false,changesChat:false),
+        RemoteAction(id:"sessionDetails",title:"Side panel",group:"Panels",detail:"Show or hide Gemini’s side panel.",requiresChat:false,changesChat:false),
+    ]
+    static let allActions: [RemoteAction] = [newChatAction] + desktopActions
+    static func desktopAction(_ id: String) -> RemoteAction? { desktopActions.first { $0.id == id } }
 }
 
 enum RemoteComposerPolicy {
